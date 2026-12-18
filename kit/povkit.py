@@ -537,6 +537,10 @@ def cam_shot(name, t0, t1, keys, lens=(24, 24), fstop=4.0, focus=None, whip_in=0
     focus: point or [(u, point)] for a rack focus. crash: (lens_a, lens_b, frames) at shot start.
     whip_in / whip_out: signed yaw degrees hidden in motion blur at the cut. ortho: (scale_a, scale_b)."""
     sc = bpy.context.scene
+    if not G.get("handheld", False):  # user rule (2026-12-18): no camera shake / handheld jitter, smooth moves only
+        noise, shake = 0.0, ()
+        whip_in = whip_out = 0      # 3-frame whips read as a jolt at 60 fps without motion blur
+        crash = None                # no sudden lens snaps either; slow push-ins only
     rig = empty(f"CAM_RIG_{name}")
     cd = bpy.data.cameras.new(f"CAM_{name}")
     cd.sensor_width, cd.sensor_fit, cd.clip_start, cd.clip_end = 36, "AUTO", 0.01, 300
@@ -625,7 +629,7 @@ def cam_shot(name, t0, t1, keys, lens=(24, 24), fstop=4.0, focus=None, whip_in=0
     # handheld life: F-curve noise on the camera (child of the rig)
     cam.keyframe_insert("rotation_euler", frame=f0)
     cam.keyframe_insert("location", frame=f0)
-    for fc in fcurves(cam):
+    for fc in (fcurves(cam) if noise > 0 else []):
         mod = fc.modifiers.new("NOISE")
         mod.scale, mod.phase = R.uniform(8, 15), R.uniform(0, 100)
         if fc.data_path == "rotation_euler":

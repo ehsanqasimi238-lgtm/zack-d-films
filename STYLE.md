@@ -17,13 +17,14 @@ never its story, characters, dialogue or shots. Every new video gets an original
 ## Camera
 - First-person POV: your hands and arms are visible (gloved/sleeved), holding the
   badge, phone, door handle. Wide lens (~24 mm equivalent, mild distortion).
-- Constant slow handheld-style drift/push-in inside every shot; whip-pans between.
+- Constant slow, smooth drift/push-in inside every shot. **No handheld jitter, no shake,
+  no whip-pans** (user rule 2026-12-18).
 - ~45 distinct shots in 60 s ≈ **1.3 s average**. Vary size/angle on every cut:
   wide room, low-angle hero, over-the-shoulder, top-down, macro detail (a wound,
   a lock, a phone screen), face close-up with shallow depth of field.
 - Strong background blur (DOF) on close-ups; rack-focus from foreground object to
   subject is common.
-- Hard cuts only (plus the odd whip); no fades or dissolves.
+- Hard cuts only; no fades, dissolves or whips.
 
 ## Look
 - Palette: saturated **cobalt/royal-blue walls**, cool blue ambient fill, warm amber
@@ -57,7 +58,7 @@ never its story, characters, dialogue or shots. Every new video gets an original
 - Continuous: no dead air except a ~0.3 s tail. Voice-led.
 - Loudness is hot and very even: measured **−11.9 LUFS integrated, LRA 2.4 LU, true
   peak ≈ +0.8 dBFS** (slightly clipping). Our target: **−12 LUFS, true peak ≤ −1 dBTP**
-  (same loudness, no clipping), with subtle music/ambience ducked under the voice.
+  (same loudness, no clipping). **Narration only: no SFX, no music** (the user adds their own).
 - The reference's voice tone was not auditioned (audio was measured, not listened to).
   Ours is locked to Kokoro `am_michael` (calm, energetic American).
 
