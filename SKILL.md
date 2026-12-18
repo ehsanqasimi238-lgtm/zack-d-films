@@ -55,6 +55,26 @@ these win.
 7. **The user gives the title/topic.** Skip Phase 1 research unless asked.
 8. **Talk to the user in Persian (Farsi), simply and step by step**; they are
    not technical. Narration stays American English.
+9. **Quality bar = better than Zack D Films.** Every video must meet the
+   "Production bar" in [ZACK_GRAMMAR.md](ZACK_GRAMMAR.md): one smooth motivated
+   camera move per shot (push-in / crane reveal / parallax dolly / slow orbit,
+   rack focus with foreground occlusion, 14–20 mm low angles + 85–100 mm macro
+   inserts), motivated key + cool fill + rim lighting with haze, dressed sets,
+   acting characters (faces, blinks, hands on props, physical reactions on
+   their words), animals that act, rendered motion blur (180°), DOF, AgX, bloom.
+   Before the final render, check the storyboard against that list and fix
+   any shot that fails it.
+10. **Precise voice-over**: Kokoro `am_fenrir` speed ≈ 0.86–0.9 (calm,
+    ominous), −14 LUFS, true peak ≤ −1 dBTP, no SFX/music. Shots, captions and
+    character beats are keyed to Whisper word times (±2 frames). Captions in
+    sentence case as spoken; `"hook_text": ""` (no top title text).
+11. **Delivery package** (in `videos\<CONTENT-ID>_<slug>\`): `final.mp4`,
+    clean `narration.wav`, `captions.srt` (from words.json) and
+    `sfx_cues.txt` (timestamped sound-effect suggestions for the user's own
+    SFX pass). Make them with `scripts/deliver_extras.py <project_dir>
+    <out_dir>` (runs in Blender's Python; add `"sfx_cues": [[word_index,
+    "idea"], …]` to project.json for word-level ideas). Send the MP4 in chat;
+    list the other files.
 
 ### Hard-won technical notes (Blender 5.3 + this machine)
 - Geometry-Nodes **hair curves do not render** (Cycles or EEVEE) on this
