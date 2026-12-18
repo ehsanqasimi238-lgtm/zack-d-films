@@ -33,8 +33,8 @@ def main() -> int:
     p.add_argument("--trim", action="store_true", help="trim Kokoro's own lead/tail silence of every beat (no dead air)")
     a = p.parse_args()
 
-    if not 0.92 <= a.speed <= 1.08:
-        print("speed must stay within 0.92-1.08 for natural delivery", file=sys.stderr)
+    if not 0.85 <= a.speed <= 1.08:  # user rule 2026-12-18: 0.86-0.9 storyteller pace allowed
+        print("speed must stay within 0.85-1.08 for natural delivery", file=sys.stderr)
         return 2
 
     beats = read_beats(a.script)
