@@ -1,0 +1,59 @@
+name: draft
+# Low-res draft of a project's key frames (hook every 0.5 s + one frame per shot)
+# tiled into one contact sheet artifact. Zero laptop load.
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Folder name under projects/"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libs + FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libegl1 libgl1 libxi6 libxkbcommon0 libxrender1 libsm6 libxxf86vm1 libxfixes3 libxext6 libgomp1
+      - id: bcache
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-5.3.0-linux-x64
+      - name: Download Blender 5.3.0 (cache miss only)
+        if: steps.bcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender-dl
+          for url in \
+            https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz \
+            https://ftp.nluug.nl/pub/graphics/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz; do
+            curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$url" -o ~/blender-dl/b.tar.xz && break
+          done
+          test -s ~/blender-dl/b.tar.xz
+      - name: Install Blender 5.3.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/blender" && tar -xf ~/blender-dl/b.tar.xz -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+      - name: Draft render
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: |
+          mkdir -p draft
+          "$BLENDER" -b --python-exit-code 1 -P scripts/draft_render.py -- "$PROJECT" draft > draft/draft.log 2>&1 || { tail -60 draft/draft.log; exit 1; }
+          grep -E 'CREDIT|COMP|BUILD|DRAFT|WARN' draft/draft.log | tail -70
+      - name: Contact sheet
+        run: |
+          n=$(ls draft/d_*.png | wc -l); rows=$(( (n + 5) / 6 ))
+          ffmpeg -y -v error -framerate 1 -i draft/d_%03d.png -vf "scale=200:-2,tile=6x${rows}:padding=4" -frames:v 1 draft/contact.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: draft-${{ inputs.project }}
+          path: draft/
+          retention-days: 7

@@ -1,0 +1,219 @@
+name: produce
+# Full cloud pipeline: voice + parallel Blender render + FFmpeg finish + QC (+ optional Release).
+# Nothing runs on the user's laptop.
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Folder name under projects/"
+        required: true
+        default: DEMO-0001
+      profile:
+        description: "Render profile from profiles.json"
+        type: choice
+        options: [quality30, final16, draft, quality, fast]
+        default: quality30
+      release:
+        description: "Publish the final MP4 as a GitHub Release"
+        type: boolean
+        default: false
+      stage:
+        description: "all = full video; voice = narration + word timing + SFX only"
+        type: choice
+        options: [all, voice]
+        default: all
+      only_chunks:
+        description: "Optional: re-render only these chunk indexes (comma list, e.g. 1,2,3); empty = all"
+        required: false
+        default: ""
+      reuse_run:
+        description: "Optional: run ID whose chunk-* artifacts fill the chunks not re-rendered (use with only_chunks)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    if: inputs.stage != 'voice'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      fps: ${{ steps.p.outputs.fps }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        env:
+          PROJECT: ${{ inputs.project }}
+          PROFILE: ${{ inputs.profile }}
+          ONLY_CHUNKS: ${{ inputs.only_chunks }}
+        run: python3 scripts/plan_chunks.py "$PROJECT" "$PROFILE"
+
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install voice stack (CPU only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg jq
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet kokoro soundfile numpy faster-whisper
+      - name: Narration + word timing
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: |
+          P="projects/$PROJECT"
+          mkdir -p out
+          if [ -f "$P/narration.wav" ] && [ -f "$P/words.json" ]; then
+            # locked narration (user approved the voice): reuse it exactly, never regenerate
+            cp "$P/narration.wav" out/narration.wav && cp "$P/words.json" out/words.json
+          else
+          S="$P/speech.txt"; [ -f "$S" ] || S="$P/script.txt"  # speech.txt = TTS-only spelling of numbers; captions use script.txt
+          python scripts/voice_kokoro.py "$S" out/narration.wav \
+            --voice "$(jq -r '.voice // "am_fenrir"' $P/project.json)" \
+            --speed "$(jq -r '.speed // 0.94' $P/project.json)"             $([ "$(jq -r '.trim_silence // false' $P/project.json)" = "true" ] && echo --trim)
+          python scripts/word_timing.py out/narration.wav out/words.json \
+            --model "$(jq -r '.whisper_model // "small.en"' $P/project.json)"
+          fi
+          if [ "$(jq -r '(.sfx // []) | length' $P/project.json)" != "0" ]; then
+            python scripts/sfx_synth.py "$P" out/words.json out/narration.wav out/sfx.wav
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice
+          path: out/
+          retention-days: 7
+
+  blender:
+    # One job downloads Blender once; the 20 render jobs restore it from cache.
+    # (download.blender.org returned HTTP 403 when ~20 runners hit it at the same time.)
+    if: inputs.stage != 'voice'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: bcache
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-5.3.0-linux-x64
+      - name: Download Blender 5.3.0
+        if: steps.bcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender-dl
+          for url in \
+            https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz \
+            https://ftp.nluug.nl/pub/graphics/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz; do
+            curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$url" -o ~/blender-dl/b.tar.xz && break
+          done
+          test -s ~/blender-dl/b.tar.xz
+
+  render:
+    needs: [plan, blender]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libs + FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libegl1 libgl1 libxi6 libxkbcommon0 libxrender1 libsm6 libxxf86vm1 libxfixes3 libxext6 libgomp1
+      - name: Restore Blender download (from the shared cache, not the Blender server)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/blender-dl
+          key: blender-5.3.0-linux-x64
+          fail-on-cache-miss: true
+      - name: Install Blender 5.3.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/blender" && tar -xf ~/blender-dl/b.tar.xz -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+      - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
+        env:
+          PROJECT: ${{ inputs.project }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          set -o pipefail
+          "$BLENDER" -b --python-exit-code 1 -P scripts/render_chunk.py -- "$PROJECT" "$PROFILE" ${{ matrix.start }} ${{ matrix.end }} "$RUNNER_TEMP/frames" > render.log 2>&1 || { tail -50 render.log; exit 1; }
+          grep -hE 'CREDIT|CHUNK_DONE|COMP|BUILD' render.log || true
+          test -f "$RUNNER_TEMP/frames/f_$(printf '%04d' ${{ matrix.end }}).png"
+      - name: Encode chunk (near-lossless)
+        env:
+          FPS: ${{ needs.plan.outputs.fps }}
+          IDX: ${{ matrix.idx }}
+        run: |
+          mkdir -p chunks
+          ffmpeg -y -v error -framerate "$FPS" -start_number ${{ matrix.start }} -i "$RUNNER_TEMP/frames/f_%04d.png" \
+            -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" \
+            -c:v libx264 -preset veryfast -crf 8 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
+            "chunks/chunk_$(printf '%04d' "$IDX").mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.idx }}
+          path: chunks/
+          retention-days: 7
+
+  assemble:
+    needs: [plan, voice, render]
+    if: inputs.stage != 'voice'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Reuse chunks from an earlier run (only when reuse_run is set)
+        if: inputs.reuse_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          merge-multiple: true
+          path: chunks_old
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          merge-multiple: true
+          path: chunks
+      - name: Fill missing chunks from the earlier run (new chunks win)
+        if: inputs.reuse_run != ''
+        run: |
+          cp -n chunks_old/*.mp4 chunks/
+          ls chunks | wc -l
+      - uses: actions/download-artifact@v4
+        with:
+          name: voice
+          path: voice
+      - name: Join, interpolate, mix, validate
+        env:
+          PROJECT: ${{ inputs.project }}
+          PROFILE: ${{ inputs.profile }}
+        run: python3 scripts/finalize.py "$PROJECT" "$PROFILE" chunks voice final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-${{ inputs.project }}
+          path: |
+            final/final.mp4
+            final/qc.json
+            final/hook.png
+            final/contact.png
+            final/contact4.png
+            final/motion.json
+          retention-days: 14
+      - name: Publish Release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROJECT: ${{ inputs.project }}
+        run: |
+          gh release create "$PROJECT-run$GITHUB_RUN_NUMBER" final/final.mp4 \
+            --title "$PROJECT" --notes-file "projects/$PROJECT/script.txt"

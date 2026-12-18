@@ -1,0 +1,47 @@
+name: voicetest
+# Generate the same original test lines with every Kokoro American male voice and measure
+# pace (WPM) and pitch range, to pick the voice closest to the 12 reference shorts (REFERENCE_12.md section 10).
+on:
+  workflow_dispatch:
+    inputs:
+      voices:
+        description: space-separated Kokoro voices
+        default: "am_michael am_adam am_echo am_eric am_fenrir am_liam am_onyx am_puck"
+      speeds:
+        description: space-separated speeds (0.92-1.08)
+        default: "1.0 1.08"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet kokoro soundfile numpy faster-whisper
+      - name: generate + measure
+        env:
+          VOICES: ${{ inputs.voices }}
+          SPEEDS: ${{ inputs.speeds }}
+        run: |
+          mkdir -p vt
+          cat > vt/test.txt <<'EOF'
+          She opened the fridge at three in the morning, and every single shelf was empty, even though she had gone shopping that afternoon.
+          You see, her roommate had been sleepwalking, and he had hidden all the food inside the washing machine, right next to his phone.
+          EOF
+          sed -i 's/^ *//' vt/test.txt
+          for v in $VOICES; do for s in $SPEEDS; do
+            [[ "$v" =~ ^[a-z]{2}_[a-z]+$ ]] || { echo "bad voice $v"; exit 1; }
+            python scripts/voice_kokoro.py vt/test.txt "vt/${v}_${s}.wav" --voice "$v" --speed "$s" --pause 0.12 --trim
+          done; done
+          python scripts/voice_measure.py vt > vt/results.txt
+          cat vt/results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voicetest
+          path: vt/

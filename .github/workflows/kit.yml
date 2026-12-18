@@ -1,0 +1,99 @@
+name: kit
+# Builds the reusable MPFB character cast (CC0 MakeHuman assets) once and publishes it as a
+# Release asset that build.py files append from. Zero laptop load.
+on:
+  workflow_dispatch:
+    inputs:
+      cast:
+        description: "Cast file under kit/"
+        default: cast_v3.json
+      tag:
+        description: "Release tag for the .blend"
+        default: kit-chars-v3
+
+permissions:
+  contents: write
+
+jobs:
+  characters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg unzip libegl1 libgl1 libxi6 libxkbcommon0 libxrender1 libsm6 libxxf86vm1 libxfixes3 libxext6 libgomp1
+      - id: bcache
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-5.3.0-linux-x64
+      - name: Download Blender 5.3.0 (cache miss only)
+        if: steps.bcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender-dl
+          for url in \
+            https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz \
+            https://ftp.nluug.nl/pub/graphics/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz; do
+            curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$url" -o ~/blender-dl/b.tar.xz && break
+          done
+          test -s ~/blender-dl/b.tar.xz
+      - name: Install Blender 5.3.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/blender" && tar -xf ~/blender-dl/b.tar.xz -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+      - id: acache
+        uses: actions/cache@v4
+        with:
+          path: ~/mpfb-dl
+          key: mpfb-system-assets-cc0-v1
+      - name: Download MakeHuman system assets (CC0, cache miss only)
+        if: steps.acache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/mpfb-dl
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            http://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip -o ~/mpfb-dl/sys.zip
+          test -s ~/mpfb-dl/sys.zip
+      - name: Install MPFB extension + assets
+        run: |
+          "$BLENDER" --online-mode -b -c extension install -s -e mpfb 2>&1 | tail -15 || true
+          E=$(find ~/.config/blender -maxdepth 6 -type d -path '*extensions/blender_org/mpfb' | head -1)
+          if [ -z "$E" ]; then
+            URL=$(curl -fsSL "https://extensions.blender.org/api/v1/extensions/?blender_version=5.3.0" | python3 -c "import json,sys;d=json.load(sys.stdin);print(next(x['archive_url'] for x in d['data'] if x['id']=='mpfb'))")
+            curl -fsSL "$URL" -o "$RUNNER_TEMP/mpfb.zip"
+            "$BLENDER" -b -c extension install-file -r user_default -e "$RUNNER_TEMP/mpfb.zip" 2>&1 | tail -15
+            E=$(find ~/.config/blender -maxdepth 6 -type d -name mpfb -path '*extensions*' | grep -v '/.user/' | head -1)
+          fi
+          echo "MPFB code: $E"; test -n "$E"
+          REPO=$(basename "$(dirname "$E")")
+          U=$(dirname "$(dirname "$(dirname "$E")")")/extensions/.user/$REPO/mpfb/data
+          mkdir -p "$U" && unzip -q -o ~/mpfb-dl/sys.zip -d "$U"
+          if [ ! -d "$U/clothes" ]; then
+            S=$(dirname "$(find "$U" -maxdepth 4 -type d -name clothes | head -1)"); echo "nested root: $S"
+            [ -n "$S" ] && cp -al "$S"/. "$U"/
+          fi
+          echo "MPFB data: $U"; ls "$U" | head -30
+      - name: Build cast
+        run: |
+          mkdir -p out
+          "$BLENDER" -b --python-exit-code 1 -P kit/make_characters.py -- out "kit/${{ inputs.cast }}" > out/chars.log 2>&1 || { grep -E 'Error|error|Traceback|WARN' out/chars.log | tail -40; tail -60 out/chars.log; exit 1; }
+          grep -E 'MPFB_MODULE|ROOTS|LIST|PICK|CHAR|BONE|WARN|SAVED' out/chars.log | cut -c1-1500
+      - name: Contact sheet
+        run: ffmpeg -y -v error -pattern_type glob -i 'out/*_*.png' -vf "scale=270:-2,tile=12x2:padding=4" -frames:v 1 out/cast_sheet.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kit-characters
+          path: |
+            out/*.png
+            out/*.json
+            out/chars.log
+          retention-days: 14
+      - name: Publish .blend as Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Character kit $TAG (MPFB, CC0 assets)" --notes "MPFB characters built by kit.yml from kit/${{ inputs.cast }}. MakeHuman system assets are CC0."
+          gh release upload "$TAG" out/characters.blend out/characters.json --clobber

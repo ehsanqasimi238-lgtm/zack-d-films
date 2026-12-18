@@ -1,0 +1,33 @@
+# original upload (third-party Higgsfield version, not redistributed)
+Zack-d-fimls-skill.md
+__MACOSX/
+
+# heavy / regenerable artifacts
+renders/
+**/renders/
+**/audio/
+**/textures/
+*.blend
+*.blend1
+*.mp4
+*.wav
+*.png
+!docs/**/*.png
+
+# local Poly Haven / font download cache
+.cache/
+desktop.ini
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# secrets
+.env
+
+# locked, user-approved narration takes are kept in git (reused exactly by produce.yml)
+!projects/*/narration.wav
+
+# reference shorts (third-party, local only)
+public/

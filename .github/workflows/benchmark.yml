@@ -1,0 +1,49 @@
+name: benchmark
+# Measures real speed on free GitHub runners (nothing runs on the user's laptop).
+on:
+  workflow_dispatch:
+
+jobs:
+  cycles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { samples: 32, bounces: 12 }
+          - { samples: 16, bounces: 12 }
+          - { samples: 16, bounces: 4 }
+          - { samples: 8, bounces: 4 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxi6 libxkbcommon0 libxrender1 libsm6 libxxf86vm1 libxfixes3 libxext6 libgomp1
+      - name: Install Blender 5.3.0
+        run: |
+          curl -fsSL https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o "$RUNNER_TEMP/b.tar.xz"
+          mkdir -p "$RUNNER_TEMP/blender" && tar -xf "$RUNNER_TEMP/b.tar.xz" -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+      - name: Benchmark
+        run: |
+          "$BLENDER" -b -P scripts/bench_scene.py -- ${{ matrix.samples }} ${{ matrix.bounces }} | tee bench.log
+          { echo "### Cycles ${{ matrix.samples }} spp / ${{ matrix.bounces }} bounces ($(nproc) cores)"; grep -h BENCH bench.log; } >> "$GITHUB_STEP_SUMMARY"
+
+  interpolate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Time 30->60 fps interpolation (worst-case synthetic motion, 150 frames in)
+        run: |
+          ffmpeg -v error -f lavfi -i testsrc2=size=1080x1920:rate=30 -t 5 -pix_fmt yuv420p src30.mp4
+          s=$(date +%s%N)
+          ffmpeg -v error -i src30.mp4 -vf "minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:vsbmc=1" -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p out60.mp4
+          e=$(date +%s%N)
+          ms=$(( (e - s) / 1000000 ))
+          fps=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 out60.mp4)
+          echo "INTERP in_frames=150 out_fps=$fps ms=$ms" | tee interp.log
+          { echo "### minterpolate 30->60 fps, 1080x1920"; cat interp.log; } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,129 @@
+name: dazkit
+# Build Daz Genesis 9 characters (Diffeomorphic importer) from the PRIVATE assets repo and render review sheets.
+# Daz Standard EULA: 3D files may never be published. Only PNG previews are uploaded in clear;
+# the .blend files are 7z-AES encrypted with the ASSET_PASS secret and kept for 1 day (CLAUDE.md 15.12).
+on:
+  workflow_dispatch:
+    inputs:
+      chars:
+        description: space-separated Genesis 9 character names
+        default: "Amala Fabrice Kat Laura Matt Ty Kin"
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.l.outputs.list }}
+    steps:
+      - id: l
+        env:
+          CHARS: ${{ inputs.chars }}
+        run: |
+          for c in $CHARS; do [[ "$c" =~ ^[A-Za-z]+$ ]] || { echo "bad name $c"; exit 1; }; done
+          echo "list=$(echo $CHARS | jq -Rc 'split(" ")')" >> "$GITHUB_OUTPUT"
+  build:  # one runner per character (parallel; also no importer cache between figures)
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        char: ${{ fromJSON(needs.plan.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private Daz assets
+        uses: actions/checkout@v4
+        with:
+          repository: tahseen-javed/dush-fable-assets
+          ssh-key: ${{ secrets.ASSETS_DEPLOY_KEY }}
+          path: daz
+          sparse-checkout: |
+            Content
+          sparse-checkout-cone-mode: true
+      - id: bcache
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-5.3.0-linux-x64
+      - name: Download Blender 5.3.0 (cache miss only)
+        if: steps.bcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/blender-dl
+          for url in https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz \
+            https://ftp.nluug.nl/pub/graphics/blender/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz; do
+            curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors "$url" -o ~/blender-dl/b.tar.xz && break
+          done
+          test -s ~/blender-dl/b.tar.xz
+      - name: Install Blender + Diffeomorphic DAZ importer 5.3.0 (GPL)
+        run: |
+          mkdir -p "$RUNNER_TEMP/blender" && tar -xf ~/blender-dl/b.tar.xz -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "BLENDER=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full ffmpeg libxi6 libxkbcommon0 libsm6 libgl1 >/dev/null
+          A=~/.config/blender/5.3/scripts/addons && mkdir -p "$A"
+          curl -fsSL https://github.com/Diffeomorphic/import_daz/archive/refs/tags/version_5_3_0.zip -o /tmp/idaz.zip
+          unzip -q /tmp/idaz.zip -d /tmp && mv /tmp/import_daz-version_5_3_0 "$A/import_daz"
+      - name: Import characters + review renders
+        env:
+          CHARS: ${{ matrix.char }}
+        run: |
+          mkdir -p out
+          D="$PWD/daz/Content/data"; [ -d "$D/DAZ 3D" ] || ln -s "$D/Daz 3D" "$D/DAZ 3D"
+          for c in $CHARS; do [[ "$c" =~ ^[A-Za-z]+$ ]] || { echo "bad name $c"; exit 1; }; done
+          # one Blender process per character: the importer caches assets, which made Ty come out as Matt
+          for c in $CHARS; do
+            "$BLENDER" -b --python-exit-code 1 -P kit/daz_chars.py -- "$PWD/daz/Content" out "$c" > "out/daz_$c.log" 2>&1 \
+              || { grep -E 'Error|error|Traceback' "out/daz_$c.log" | tail -40; tail -60 "out/daz_$c.log"; }
+            cat "out/daz_$c.log" >> out/daz.log
+          done
+          grep -E '^(CHAR|FIT|MESH|STRANDS|SHORTHAIR|EXPR|DAZ_CHARS_DONE)' out/daz.log | cut -c1-400
+          python3 - <<'EOF'
+          import glob, subprocess
+          rows = []
+          for c in sorted({p.split('/')[-1].split('_')[0] for p in glob.glob('out/*_neutral.png')}):
+              ims = [f'out/{c}_{e}.png' for e in ('neutral','creepy_grin','pain_wince','shock','suspicious','body','pose')]
+              ims = [i for i in ims if __import__('os').path.exists(i)]
+              subprocess.run(['ffmpeg','-y','-v','error',*sum([['-i',i] for i in ims],[]),'-filter_complex',
+                              f'hstack=inputs={len(ims)},scale={270*len(ims)}:-2',f'out/row_{c}.png'],check=True)
+              rows.append(f'out/row_{c}.png')
+          if rows:
+              subprocess.run(['ffmpeg','-y','-v','error',*sum([['-i',r] for r in rows],[]),'-filter_complex',
+                              f'vstack=inputs={len(rows)}' if len(rows)>1 else 'null','out/cast_sheet.png'],check=True)
+          EOF
+      - name: Encrypt Daz-derived .blend (never publish in clear)
+        env:
+          ASSET_PASS: ${{ secrets.ASSET_PASS }}
+        run: |
+          7z a -t7z -mhe=on -p"$ASSET_PASS" out/daz_chars.7z out/*.blend >/dev/null && rm -f out/*.blend
+          ls -la out | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daz-review-${{ matrix.char }}
+          path: |
+            out/cast_sheet.png
+            out/row_*.png
+            out/report.json
+            out/daz.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daz-chars-encrypted-${{ matrix.char }}
+          path: out/daz_chars.7z
+          retention-days: 1
+  sheet:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: daz-review-*
+          path: rows
+      - name: Cast sheet
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          set -- $(ls rows/*/row_*.png)
+          args=(); for r in "$@"; do args+=(-i "$r"); done
+          if [ $# -gt 1 ]; then f="vstack=inputs=$#"; else f="null"; fi
+          ffmpeg -y -v error "${args[@]}" -filter_complex "$f" cast_sheet.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daz-cast-sheet
+          path: cast_sheet.png
