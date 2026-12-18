@@ -28,7 +28,7 @@ rad, F, V = math.radians, K.F, Vector
 BULB = V((1.2, 0.0, 3.6))
 CATP = V((0.82, 0.0, 3.05))        # where the cat sits on the bracket
 WALL_X = -2.2
-WALK = (0.0, 11.0, -0.4, 6.0)      # t0, t1, y0, y1 of your walk along +Y at x = 0
+WALK = [0.0, 11.0, -0.4, 6.0]      # t0, t1, y0, y1 of your walk along +Y at x = 0 (t1 re-timed to the voice in build)
 DEMO = (V((-1.3, -0.9, 2.1)), V((0.72, -0.55, 3.2)))
 AMBER = (1.0, 0.6, 0.28)
 G_S, _IDS = {}, {}
@@ -518,6 +518,7 @@ def build(profile, fps, live=False):
     D = float(proj["duration_s"])
     G_S.clear()
     G_S.update(tl.shot_times(proj, W))
+    WALK[1] = S("size")[0] - 0.1   # you stop (and turn round) as the "twice your size" shot starts
     K.scene_setup(sc, fps, D)
     sc.view_settings.exposure = -0.2
     world(sc)
