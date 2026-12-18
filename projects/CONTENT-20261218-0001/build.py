@@ -17,7 +17,7 @@ from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-for _p in (os.path.join(ROOT, "kit"), os.path.join(ROOT, "scripts")):
+for _p in (HERE, os.path.join(ROOT, "kit"), os.path.join(ROOT, "scripts")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 import polyhaven as ph  # noqa: E402
@@ -199,7 +199,7 @@ def lamp():
     bulb = K.prim("S", (0.05, 0.05, 0.06), BULB, m=K.emis("bulb", AMBER, 45.0), parent=root, name="lamp_bulb")
     for a in ("visible_shadow", "visible_diffuse", "visible_glossy"):
         setattr(bulb, a, False)
-    L = K.light("POINT", BULB, 320, AMBER, 0.015, name="L_lamp")
+    L = K.light("POINT", BULB, 320, AMBER, 0.004, name="L_lamp")   # tiny source = crisp, readable cat shadow
     L.parent = root
     return root
 
@@ -214,100 +214,129 @@ def lights():
         pass
 
 
-# ---------------------------------------------------------------- characters (stylized primitives)
-def you():
-    hood = K.mat("hoodie", (0.85, 0.52, 0.08), 0.6)
-    jean = K.mat("jeans", (0.04, 0.07, 0.18), 0.7)
-    skin = K.mat("skin", (0.62, 0.42, 0.32), 0.45)
-    shoe = K.mat("shoe", (0.9, 0.9, 0.88), 0.4)
-    root = K.empty("CH_you", loc=(0, WALK[2], 0))
-    body = K.empty("you_body", parent=root)
-    K.prim("S", (0.2, 0.13, 0.3), (0, 0, 1.2), m=hood, parent=body, name="you_torso")
-    K.prim("S", (0.17, 0.11, 0.12), (0, 0, 0.93), m=jean, parent=body, name="you_hips")
-    K.prim("S", (0.095, 0.105, 0.12), (0, 0.01, 1.6), m=skin, parent=body, name="you_head")
-    K.prim("S", (0.125, 0.12, 0.135), (0, -0.035, 1.61), m=hood, parent=body, name="you_hood")
-    rig = {}
-    for side, sx in (("L", -1), ("R", 1)):
-        hip = K.empty(f"you_hip{side}", loc=(sx * 0.09, 0, 0.92), parent=body)
-        K.prim("C", (0.065, 0.065, 0.42), (0, 0, -0.42), m=jean, parent=hip, name=f"you_leg{side}")
-        K.box(-0.05, 0.05, -0.06, 0.14, -0.9, -0.82, shoe, parent=hip, bevel=0.02, name=f"you_shoe{side}")
-        sh = K.empty(f"you_sh{side}", loc=(sx * 0.235, 0, 1.42), parent=body)
-        K.prim("C", (0.05, 0.05, 0.28), (0, 0, -0.28), m=hood, parent=sh, name=f"you_arm{side}")
-        K.prim("S", (0.045, 0.045, 0.05), (0, 0, -0.6), m=skin, parent=sh, name=f"you_hand{side}")
-        rig[side] = (hip, sh)
-    return root, body, rig
+# ---------------------------------------------------------------- characters
+# The man: CC0 MakeHuman (MPFB) character from the kit release, rigged. Armature space: front -Y, up +Z,
+# character right -X. He walks along +Y (armature turned 180 deg), then turns back to face the lamp (-Y).
+MAN_ID, MAN_TAG = "AST", "kit-chars-v2"
 
 
-def animate_you(root, body, rig, D):
+def clean_outfit(ch):
+    """Remove the printed logo/trim from the casual T-shirt texture (no logos on screen) and set brown eyes."""
+    import numpy as np
+    mats = [s.material for o in ch["meshes"] for s in o.material_slots if s.material and s.material.node_tree]
+    imgs = [n.image for m in mats if "casualsuit" in m.name for n in m.node_tree.nodes
+            if n.type == "TEX_IMAGE" and n.image and "diffuse" in n.image.name]
+    for img in imgs[:1]:
+        w, h = img.size
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
+        r, g, b = px[..., 0], px[..., 1], px[..., 2]
+        shirt = (b > r + 0.15) & (b > 0.45) & (np.abs(g - (r + b) / 2) < 0.2)
+        base = np.median(px[shirt][:, :3], axis=0) if shirt.any() else np.array([0.24, 0.38, 0.46])
+        lum = (r + g + b) / 3
+        logo = ((r > b + 0.06) & (r > 0.3)) | ((lum > 0.5) & (b - r < 0.1))
+        px[logo, :3] = base
+        img.pixels = px.ravel()
+        img.pack()
+    for m in mats:
+        if "high-poly" in m.name:
+            g = next((n for n in m.node_tree.nodes if n.type == "GROUP"), None)
+            if g and "IrisMajorColor" in g.inputs:
+                g.inputs["IrisMajorColor"].default_value = (0.32, 0.17, 0.06, 1)
+                g.inputs["IrisMinorColor"].default_value = (0.1, 0.05, 0.02, 1)
+
+
+def man():
+    ch = K.char(MAN_ID, MAN_TAG)
+    clean_outfit(ch)
+    arm = ch["arm"]
+    arm.location = (0, WALK[2], 0.025)
+    return arm
+
+
+def _arms_down(arm):
+    K.aim(arm, "upperarm01.L", (0.14, 0.02, -1))
+    K.aim(arm, "upperarm01.R", (-0.14, 0.02, -1))
+    K.aim(arm, "lowerarm01.L", (0.06, -0.18, -1))
+    K.aim(arm, "lowerarm01.R", (-0.06, -0.18, -1))
+
+
+def _walk_pose(s, c):
+    """s = sin(phase), c = cos(phase): legs swing about X (negative = forward), knees bend on the back swing."""
+    def f(arm):
+        _arms_down(arm)
+        K.turn(arm, "upperleg01.L", (1, 0, 0), -24 * s)
+        K.turn(arm, "upperleg01.R", (1, 0, 0), 24 * s)
+        K.turn(arm, "lowerleg01.L", (1, 0, 0), 30 * max(0.0, s) + 6)
+        K.turn(arm, "lowerleg01.R", (1, 0, 0), 30 * max(0.0, -s) + 6)
+        K.turn(arm, "upperarm01.L", (1, 0, 0), 18 * s)
+        K.turn(arm, "upperarm01.R", (1, 0, 0), -18 * s)
+        K.turn(arm, "spine03", (0, 0, 1), 4 * s)
+    return f
+
+
+def _wave_pose(k):
+    def f(arm):
+        _arms_down(arm)
+        K.aim(arm, "upperarm01.R", (-0.55, -0.25, 0.8))
+        K.aim(arm, "lowerarm01.R", (-0.45 if k % 2 else 0.15, -0.3, 0.9))
+        K.turn(arm, "head", (1, 0, 0), -6)
+    return f
+
+
+def animate_man(arm, D):
     t0, t1, y0, y1 = WALK
-    root.location = (0, y0, 0)
-    root.keyframe_insert("location", frame=F(t0))
-    root.location = (0, y1, 0)
-    root.keyframe_insert("location", frame=F(t1))
-    for fc in K.fcurves(root):
-        for k in fc.keyframe_points:
-            k.interpolation = "LINEAR"
+    arm.rotation_euler = (0, 0, math.pi)
+    arm.keyframe_insert("rotation_euler", frame=1)
+    for t, y in ((t0, y0), (t1, y1)):
+        arm.location = (0, y, 0.025)
+        arm.keyframe_insert("location", frame=F(t))
+    for fc in K.fcurves(arm):
+        if fc.data_path == "location":
+            for k in fc.keyframe_points:
+                k.interpolation = "LINEAR"
+    # walk cycle (1 s stride, 2 steps), keyed every 1/8 s
     t = t0
-    while t <= t1 + 1e-6:  # walk cycle, 1 s stride
-        s = math.sin(2 * math.pi * t)
-        rig["L"][0].rotation_euler = (rad(26) * s, 0, 0)
-        rig["R"][0].rotation_euler = (-rad(26) * s, 0, 0)
-        rig["L"][1].rotation_euler = (-rad(20) * s, 0, 0)
-        rig["R"][1].rotation_euler = (rad(20) * s, 0, 0)
-        body.location = (0, 0, 0.02 * abs(math.cos(2 * math.pi * t)))
-        for o in (rig["L"][0], rig["R"][0], rig["L"][1], rig["R"][1]):
-            o.keyframe_insert("rotation_euler", frame=F(t))
-        body.keyframe_insert("location", frame=F(t))
-        t += 0.25
-    for o in (rig["L"][0], rig["R"][0], rig["L"][1], rig["R"][1]):  # settle
-        o.rotation_euler = (0, 0, 0)
-        o.keyframe_insert("rotation_euler", frame=F(t1 + 0.3))
-    # turn round to face the lamp / the shadow
-    root.rotation_euler = (0, 0, 0)
-    root.keyframe_insert("rotation_euler", frame=F(t1 + 0.2))
-    root.rotation_euler = (0, 0, math.pi)
-    root.keyframe_insert("rotation_euler", frame=F(t1 + 0.8))
-    # wave (right arm, sideways raise + oscillation)
+    while t <= t1 + 1e-6:
+        ph = 2 * math.pi * t
+        K.pose_reset(arm)
+        _walk_pose(math.sin(ph), math.cos(ph))(arm)
+        K.pose_key(arm, F(t))
+        arm.location.z = 0.025 + 0.018 * abs(math.cos(ph))
+        arm.keyframe_insert("location", index=2, frame=F(t))
+        t += 0.125
+    # stop and stand
+    K.pose_reset(arm)
+    _arms_down(arm)
+    K.pose_key(arm, F(t1 + 0.35))
+    arm.location.z = 0.025
+    arm.keyframe_insert("location", index=2, frame=F(t1 + 0.35))
+    # turn round to face the lamp / the shadow (-Y)
+    arm.rotation_euler = (0, 0, math.pi)
+    arm.keyframe_insert("rotation_euler", frame=F(t1 + 0.2))
+    arm.rotation_euler = (0, 0, 0)
+    arm.keyframe_insert("rotation_euler", frame=F(t1 + 0.8))
+    # wave with the right hand
     a, _ = S("wave")
     _, b = S("nowave")
-    sh = rig["R"][1]
-    sh.rotation_euler = (0, 0, 0)
-    sh.keyframe_insert("rotation_euler", frame=F(a - 0.15))
-    t, i = a + 0.1, 0
+    K.pose_reset(arm)
+    _arms_down(arm)
+    K.pose_key(arm, F(a - 0.2))
+    t, k = a + 0.05, 0
     while t < b:
-        sh.rotation_euler = (0, rad(-140 if i % 2 else -165), 0)
-        sh.keyframe_insert("rotation_euler", frame=F(t))
-        t += 0.17
-        i += 1
-    sh.rotation_euler = (0, 0, 0)
-    sh.keyframe_insert("rotation_euler", frame=F(b + 0.35))
+        K.pose_reset(arm)
+        _wave_pose(k)(arm)
+        K.pose_key(arm, F(t))
+        t += 0.18
+        k += 1
+    K.pose_reset(arm)
+    _arms_down(arm)
+    K.pose_key(arm, F(b + 0.4))
+    K.pose_key(arm, F(D + 1))
 
 
 def cat():
-    fur = K.mat("fur", (0.78, 0.34, 0.07), 0.55)
-    cream = K.mat("cream", (0.92, 0.82, 0.62), 0.6)
-    pink = K.mat("nose", (0.9, 0.45, 0.5), 0.4)
-    black = K.mat("pupil", (0.0, 0.0, 0.0), 0.2)
-    eye = K.emis("cateye", (0.75, 0.95, 0.15), 1.6)
-    root = K.empty("CH_cat", loc=CATP, rot=(0, 0, rad(90)))     # local +Y faces world -X (toward the wall)
-    parts = [K.prim("S", (0.085, 0.11, 0.13), (0, -0.01, 0.12), m=fur, parent=root, name="cat_body"),
-             K.prim("S", (0.06, 0.05, 0.08), (0, 0.06, 0.14), m=cream, parent=root, name="cat_chest")]
-    for sx in (-1, 1):
-        parts.append(K.prim("S", (0.025, 0.035, 0.022), (sx * 0.035, 0.08, 0.02), m=cream, parent=root, name="cat_paw"))
-    tail = K.empty("cat_tailroot", loc=(0.02, -0.1, 0.04), parent=root)
-    parts.append(K.prim("C", (0.016, 0.016, 0.14), (0, 0, -0.13), m=fur, parent=tail, name="cat_tail"))
-    head = K.empty("cat_head", loc=(0, 0.06, 0.27), parent=root)
-    parts += [K.prim("S", (0.075, 0.068, 0.066), (0, 0.03, 0.0), m=fur, parent=head, name="cat_skull"),
-              K.prim("S", (0.032, 0.026, 0.022), (0, 0.09, -0.025), m=cream, parent=head, name="cat_muzzle"),
-              K.prim("S", (0.008, 0.006, 0.006), (0, 0.115, -0.012), m=pink, parent=head, name="cat_nose")]
-    eyes = []
-    for sx in (-1, 1):
-        parts.append(cone(0.03, 0.065, (sx * 0.042, 0.02, 0.075), (rad(-8), sx * rad(14), 0), fur, head, "cat_ear"))
-        e = K.prim("S", (0.016, 0.012, 0.016), (sx * 0.03, 0.085, 0.012), m=eye, parent=head, name="cat_eye")
-        K.prim("S", (0.004, 0.004, 0.012), (0, 0.011, 0), m=black, parent=e, name="cat_pupil")
-        eyes.append(e)
-        parts.append(e)
-    return root, head, tail, eyes, parts
+    import realcat as RC
+    return RC.build_cat("CH_cat", loc=CATP, rot=(0, 0, rad(90)))   # local +Y faces world -X (toward the wall)
 
 
 def animate_cat(head, tail, eyes, D):
@@ -345,9 +374,12 @@ def annotations(sc, D, cat_parts, you_root):
     yf = frame_rect("ANN_youframe", (WALL_X + 0.03, 1.45, 0.86), 0.6, 1.72, grn)
     K.show(yf, [S("size")])
     K.pop(yf, S("size")[0] + 0.3)
-    # red rings round each shadow ear (ear tips land on the wall at about y = +-0.36, z = 2.3)
-    for k, ey in enumerate((-0.36, 0.36)):
-        ring = K.prim("T", (0.24, 0.016), (WALL_X + 0.04, ey, 2.22), rot=(0, rad(90), 0), m=red, name=f"ANN_earring{k}")
+    # red rings round each shadow ear: ear tips projected from the bulb onto the wall (before the head turns)
+    red_soft = K.emis("neon_red_soft", (1.0, 0.08, 0.05), 4.5)   # dimmer, so its glow doesn't wash out the ears
+    for k, tip in enumerate(ear_tips(frame=1)):
+        w = on_wall(tip)
+        ring = K.prim("T", (0.3, 0.011), (WALL_X + 0.04, w.y * 1.1, w.z - 0.13), rot=(0, rad(90), 0), m=red_soft,
+                      name=f"ANN_earring{k}")
         K.show(ring, [S("ears")])
         K.pop(ring, S("ears")[0] + 0.15 + 0.12 * k)
     # red question mark beside the "monster"
@@ -389,14 +421,16 @@ def annotations(sc, D, cat_parts, you_root):
     # green reveal: outline on the cat + rays bulb -> ears -> wall
     cg = K.fx("cat_outline", (0.15, 1.0, 0.25), 7.0)
     for o in cat_parts:
-        K.hull(o, cg, 0.006)
+        if o.type != "MESH" or o.name.startswith(("cat_eye", "cat_nose")):
+            continue
+        h = K.hull(o, cg, 0.017)          # outside the fur
+        for md in [md for md in h.modifiers if md.type == "NODES"]:
+            h.modifiers.remove(md)
     c0 = S("cat")[0]
     j0 = S("judging")[0]
     K.vis(cg, [(1, 0.0), (F(c0 + 0.15) - 1, 0.0), (F(c0 + 0.15), 1.0), (F(j0) - 1, 1.0), (F(j0), 0.0)])
     a, b = S("onlamp")
-    upd()
-    ears = sorted((o for o in bpy.data.objects if o.name.startswith("cat_ear")), key=lambda o: o.name)
-    tips = [o.matrix_world @ V((0, 0, 0.03)) for o in ears]
+    tips = ear_tips()
     for k, tip in enumerate(tips):
         r = ray(f"ANN_ray_cat{k}", BULB, on_wall(tip), grn)
         K.show(r, [(a, b)])
@@ -405,6 +439,21 @@ def annotations(sc, D, cat_parts, you_root):
 
 def upd():
     bpy.context.view_layer.update()
+
+
+def ear_tips(frame=None):
+    """World positions of the two outer-ear cone tips (cone depth 0.058 -> tip at local z = +0.029)."""
+    sc = bpy.context.scene
+    if frame is not None:
+        cur = sc.frame_current
+        sc.frame_set(frame)
+    upd()
+    ears = sorted((o for o in sc.objects if o.name.startswith("cat_ear") and not o.name.startswith("cat_earin")),
+                  key=lambda o: (o.matrix_world.translation.y, o.name))
+    tips = [o.matrix_world @ V((0, 0, 0.029)) for o in ears]
+    if frame is not None:
+        sc.frame_set(cur)
+    return tips
 
 
 # ---------------------------------------------------------------- cameras
@@ -477,7 +526,7 @@ def cameras():
                                 (1.0, V((2.9, -3.6, 2.2)), V((WALL_X, -2.6, 1.2)))],
                lens=(22, 20), fstop=8.0, focus=V((WALL_X, -2.5, 1.0)), whip_in=60)
     a, b = sh("lookup")
-    eye = V((0.0, WALK[3] - 0.16, 1.62))
+    eye = V((0.0, WALK[3] - 0.17, 1.8))
     K.cam_shot("lookup", a, b, [(0.0, eye, V((WALL_X, 0.2, 1.2))),
                                 (0.6, eye, CATP + V((0, 0, 0.3))),
                                 (1.0, eye + V((0, 0, 0.02)), CATP + V((0, 0, 0.3)))],
@@ -491,7 +540,7 @@ def cameras():
                                 (1.0, V((4.1, 5.3, 2.4)), V((-0.8, 0.0, 2.0)))],
                lens=(20, 20), fstop=8.0, focus=V((0, 0, 2.5)), whip_in=70)
     a, b = sh("judging")
-    hp = CATP + V((-0.07, 0.0, 0.3))
+    hp = CATP + V((-0.065, 0.0, 0.27))
     K.cam_shot("judging", a, b, [(0.0, hp + V((-0.3, 0.95, -0.12)), hp + V((0.02, 0, 0))),
                                  (1.0, hp + V((-0.26, 0.82, -0.1)), hp + V((0.02, 0, 0)))],
                lens=(45, 50), fstop=2.8, focus=hp + V((0, 0.08, 0)), noise=0.5)
@@ -503,8 +552,12 @@ def build(profile, fps, live=False):
         old = bpy.data.scenes.get("SHADOW")
         if old:
             bpy.data.scenes.remove(old)
-        for s in [s for s in bpy.data.scenes if s.name.startswith("CAP")]:
+        for s in [s for s in bpy.data.scenes if s.name.startswith(("CAP", "CATTEST", "CHARTEST"))]:
+            for o in list(s.objects):
+                if len(o.users_scene) <= 1:
+                    bpy.data.objects.remove(o, do_unlink=True)
             bpy.data.scenes.remove(s)
+        sys.modules.pop("realcat", None)
         sc = bpy.data.scenes.new("SHADOW")
         bpy.context.window.scene = sc
     else:
@@ -525,8 +578,8 @@ def build(profile, fps, live=False):
     environment()
     lamp()
     lights()
-    yr, body, rig = you()
-    animate_you(yr, body, rig, D)
+    yr = man()
+    animate_man(yr, D)
     cr, head, tail, eyes, parts = cat()
     animate_cat(head, tail, eyes, D)
     # the cat is hidden from camera (its shadow stays) until the reveal; a tiny cameo in the wide "behind" shot
