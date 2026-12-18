@@ -350,8 +350,11 @@ def p_edge(expr="calm", blink=0.0):
         K.turn(arm, "spine03", (1, 0, 0), 9)
         K.aim(arm, "upperarm01.L", (0.12, -0.5, -1))
         K.aim(arm, "upperarm01.R", (-0.12, -0.5, -1))
-        K.aim(arm, "lowerarm01.L", (-0.3, -1, 0.85))
-        K.aim(arm, "lowerarm01.R", (0.3, -1, 0.85))
+        K.aim(arm, "lowerarm01.L", (-0.5, -1, 0.8))
+        K.aim(arm, "lowerarm01.R", (0.5, -1, 0.8))
+        for s in ("L", "R"):    # fingers wrap the phone, thumbs on the screen edge
+            K.curl(arm, [f"finger{i}-{j}.{s}" for i in (2, 3, 4, 5) for j in (1, 2, 3)], 38)
+            K.curl(arm, [f"finger1-{j}.{s}" for j in (2, 3)], 18)
         K.turn(arm, "neck01", (1, 0, 0), 6)
         K.turn(arm, "head", (1, 0, 0), {"calm": 10, "relief": 4, "fear": -2}[expr])
         lid = {"calm": 0.18, "relief": 0.42, "fear": 0.0}[expr]
@@ -482,9 +485,9 @@ def attach_phone(ch):
     sc = bpy.context.scene
     sc.frame_set(F(S("morning")[0]) + 2)
     K.upd()
-    wl, wr = K.bone_world(arm, "wrist.L"), K.bone_world(arm, "wrist.R")
+    wl, wr = K.bone_world(arm, "finger3-1.L"), K.bone_world(arm, "finger3-1.R")
     head = K.bone_world(arm, "head", tail=False)
-    mid = (wl + wr) / 2 + V((0, 0, 0.05))
+    mid = (wl + wr) / 2 + V((0, 0, 0.02))
     ph_ = OBJ["phone"]
     ph_.location = mid
     to_face = (head - mid).normalized()
