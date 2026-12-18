@@ -8,8 +8,34 @@
  "trim_silence": true,
  "whisper_model": "small.en",
  "lufs": -14,
- "duration_s": 33.0,
+ "duration_s": 32.6,
  "hook_text": "",
- "shots": [],
- "sfx": []
+ "shots": [
+  [0, "eye"],
+  [4, "wide"],
+  [13, "clock"],
+  [17, "nothim"],
+  [20, "door"],
+  [24, "corner"],
+  [27, "setup"],
+  [37, "morning"],
+  [44, "nv_sit"],
+  [51, "nv_stand"],
+  [63, "nv_forty"],
+  [66, "relief"],
+  [68, "nv_back"],
+  [79, "nv_twist"],
+  [87, "fear"],
+  [92, "nv_end"],
+  [96, "lastnight"],
+  [99, "bed"]
+ ],
+ "sfx": [
+  ["whoosh", "eye", 0.0],
+  ["whoosh", "corner", 0.0],
+  ["whoosh", "nv_stand", 0.0],
+  ["whoosh", "nv_twist", 0.0],
+  ["whoosh", "bed", 0.0]
+ ],
+ "nv_shots": ["nv_sit", "nv_stand", "nv_forty", "nv_back", "nv_twist", "nv_end"]
 }
