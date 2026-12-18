@@ -44,9 +44,11 @@ these win.
    metaball body + Geometry-Nodes fur as thin mesh strands). Original designs
    only: take *style* inspiration from references, never copy a specific
    character's look.
-5. **Behave like Zack D Films**: study the channel the user links before a new
-   series (titles, hook in the first second, pacing, framing, how the twist
-   lands) and match that grammar; stories stay original.
+5. **Behave like Zack D Films**: follow [ZACK_GRAMMAR.md](ZACK_GRAMMAR.md)
+   (studied from the channel; third-person past-tense fiction, strange
+   premise in sentence 1, one reframing twist, stop on the twist, calm camera,
+   sentence-case captions, no top hook text). It overrides STYLE.md's
+   second-person format. Stories stay original.
 6. **Show before heavy work**: script approval → storyboard (one test frame
    per shot, with timing + line) → character test renders → voice approval →
    only then the final cloud render.
