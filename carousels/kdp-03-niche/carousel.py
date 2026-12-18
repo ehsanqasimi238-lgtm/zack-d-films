@@ -8,6 +8,7 @@ rendered at any scale:  scale 2  ->  2160x3840 (4K, 9:16).
 
 usage:
   python carousel.py final  [outdir]      # 4 PNGs at 2160x3840
+  python carousel.py post   [outdir]      # 4 PNGs at 2160x2700 (Instagram post 4:5)
   python carousel.py board  [outdir]      # storyboard sheet (preview scale)
 """
 import math
@@ -42,15 +43,17 @@ class Ctx:
     S = 1.0
     W = BW
     H = BH
+    BH = BH
 
 
 C = Ctx()
 
 
-def set_scale(s):
+def set_scale(s, bh=BH):
     C.S = s
+    C.BH = bh
     C.W = int(round(BW * s))
-    C.H = int(round(BH * s))
+    C.H = int(round(bh * s))
     _grid_cache.clear()
     _font_cache.clear()
 
@@ -446,7 +449,7 @@ def runs(canvas, parts, x, y, weight, size, opacity=1.0, shadow=0.0, max_w=None)
 
 
 def footer(canvas, idx, dark=False, hint=True):
-    y = 1830
+    y = C.BH - 90
     on = NAVY if dark else GOLD
     off = NAVY if dark else WHITE
     x = XR
@@ -469,7 +472,7 @@ def footer(canvas, idx, dark=False, hint=True):
 
 def finish(canvas, vignette=0.35, grain=3.0, seed=0):
     X, Y = grid()
-    d = np.sqrt(((X - BW / 2) / (BW * 0.75)) ** 2 + ((Y - BH / 2) / (BH * 0.62)) ** 2)
+    d = np.sqrt(((X - BW / 2) / (BW * 0.75)) ** 2 + ((Y - C.BH / 2) / (C.BH * 0.62)) ** 2)
     v = 1 - vignette * smooth((d - 0.55) / 0.6)
     arr = np.asarray(canvas.convert("RGB"), np.float32) * v[..., None]
     rng = np.random.default_rng(seed)
@@ -479,7 +482,7 @@ def finish(canvas, vignette=0.35, grain=3.0, seed=0):
 
 def bg_vertical(c1, c2, c3=None):
     X, Y = grid()
-    t = Y / BH
+    t = Y / C.BH
     if c3 is None:
         rgb = mix(c1, c2, smooth(t))
     else:
@@ -924,6 +927,193 @@ SLIDES = [slide1, slide2, slide3, slide4]
 
 
 # ----------------------------------------------------------------------------
+# Instagram post 4:5 (1080x1350 grid -> 2160x2700)
+# ----------------------------------------------------------------------------
+def card_p(cv, y0, y1, good):
+    bb = Box(M - 30, y0 - 30, XR + 30, y1 + 50)
+    soft_shape(cv, bb, rrect_fn(M, y0 + 12, XR, y1 + 12, 26), (20, 40, 90), 0.16, 20)
+    flat(cv, bb, bb.mask(rrect_fn(M, y0, XR, y1, 26)), WHITE, 1)
+    if good:
+        ring = bb.mask(rrect_fn(M, y0, XR, y1, 26)) - bb.mask(rrect_fn(M + 3, y0 + 3, XR - 3, y1 - 3, 23))
+        flat(cv, bb, np.clip(ring, 0, 1), BLUE, 1)
+    icx, icy, r = XR - 56, (y0 + y1) / 2, 30
+    ib = Box(icx - r, icy - r, icx + r, icy + r)
+    flat(cv, ib, ib.mask(ellipse_fn(icx, icy, r, r)), GREEN if good else SLATE, 1)
+    fn = (lambda d, T, k: check_icon(d, T, k, icx, icy, 30)) if good else (lambda d, T, k: cross_icon(d, T, k, icx, icy, 26))
+    flat(cv, ib, ib.mask(fn), WHITE, 1)
+    return icx - r - 24
+
+
+def fire_arrows(cv, bx, by, ylo, yhi, d0, d1, scale, n=22, seed=7):
+    rng = np.random.default_rng(seed)
+    arrows = []
+    for i in range(n):
+        ang = -180 + i * (360 / n) + rng.uniform(-7, 7)
+        if -160 < ang < -105:
+            continue
+        arrows.append((rng.uniform(0, 1), ang, rng.uniform(d0, d1)))
+    arrows.sort()
+
+    def fire(lst):
+        for depth, ang, dist in lst:
+            sc = (0.7 + depth * 0.55) * scale
+            a = math.radians(ang)
+            L = (120 + depth * 80) * scale
+            while dist > d0 * 0.8:
+                x, y = bx + math.cos(a) * dist, by + math.sin(a) * dist * 1.05
+                ys = [y - math.sin(a) * L * 0.6, y + math.sin(a) * L]
+                if min(ys) > ylo and max(ys) < yhi:
+                    break
+                dist -= 12
+                L *= 0.93
+            else:
+                continue
+            arrow(cv, x, y, ang, L, sc, blur=(1 - depth) * 4, opacity=0.55 + depth * 0.45)
+
+    return fire([a for a in arrows if a[0] < 0.45]), (lambda: fire([a for a in arrows if a[0] >= 0.45]))
+
+
+def slide1_post():
+    cv = bg_vertical((9, 26, 60), NAVY, (6, 17, 40))
+    glow(cv, 560, 840, 620, BLUE, 0.55)
+    glow(cv, 560, 840, 300, (90, 160, 255), 0.35)
+    glow(cv, 80, 120, 600, (30, 80, 190), 0.25)
+    ghost(cv, "KDP", 540, 1010, 360)
+    logo(cv)
+    tag(cv, TAG)
+    text(cv, "تازه‌کارهای KDP، توجه کنید!", XR, 255, "Medium", 40, WHITE, opacity=0.85)
+    text(cv, "بزرگ‌ترین", XR, 400, "Black", 136, WHITE, shadow=0.35, max_w=900)
+    text(cv, "اشتباه!", XR, 540, "Black", 136, GOLD, shadow=0.35, max_w=900)
+    bx, by = 560, 845
+    target(cv, 245, 670, 66)
+    _, near = fire_arrows(cv, bx, by, 590, 1110, 190, 270, 0.78)
+    glow(cv, bx, by, 260, (255, 200, 60), 0.28)
+    book(cv, bx, by, 225, 300, 56, "gold", tilt=-9)
+    near()
+    text(cv, "بیشتر تازه‌کارها برای همه کتاب می‌نویسند…", XR, 1168, "Regular", 37, WHITE, opacity=0.82, max_w=900)
+    text(cv, "و همین، کتاب‌شان را دفن می‌کند.", XR, 1226, "Bold", 41, WHITE, max_w=900)
+    footer(cv, 0)
+    return finish(cv, 0.4, seed=1)
+
+
+def slide2_post():
+    cv = bg_vertical((7, 20, 46), NAVY, (4, 12, 30))
+    X, Y = grid()
+    floor = smooth((Y - 800) / 180) * 0.55
+    cv.alpha_composite(to_img(np.broadcast_to(col((14, 38, 84)), (C.H, C.W, 3)).copy(), floor))
+    beam(cv, (540, -200), (540, 955), 34, 250, (150, 190, 255), 0.05, 0.20, soft=0.6)
+    glow(cv, 540, 955, 280, (120, 170, 255), 0.35, ry=70)
+    ghost(cv, "NOBODY", 540, 800, 190, opacity=0.035)
+    logo(cv)
+    tag(cv, TAG)
+    text(cv, "یادت باشد:", XR, 255, "Medium", 40, WHITE, opacity=0.85)
+    text(cv, "برای همه =", XR, 400, "Black", 136, WHITE, shadow=0.35, max_w=900)
+    runs(cv, [("برای", WHITE), ("هیچ‌کس", GOLD)], XR, 540, "Black", 136, shadow=0.35, max_w=900)
+    crowd = [(130, 885, 108), (250, 900, 115), (840, 890, 112), (960, 875, 105),
+             (60, 995, 150), (325, 1005, 148), (750, 1000, 150), (1020, 1010, 155),
+             (185, 1110, 190), (900, 1112, 192)]
+    done = False
+    for cx, by, h in sorted(crowd, key=lambda c: c[1]):
+        if by > 960 and not done:
+            pedestal(cv, 540, 840, 962, 90, rim=(90, 140, 255))
+            book(cv, 540, 748, 130, 176, 34, "navy", tilt=-6, shadow=False)
+            glow(cv, 540, 770, 170, (150, 190, 255), 0.12)
+            done = True
+        lit = 0.55 + 0.45 * smooth(1 - abs(cx - 540) / 600)
+        pawn(cv, cx, by, h, tuple(int(c * lit) for c in (110, 120, 140)), rim=(60, 110, 230), rim_s=0.5,
+             shadow=0.55, amb=0.25, spec=0.25)
+    text(cv, "وقتی کتابت برای همه است،", XR, 1180, "Regular", 37, WHITE, opacity=0.82, max_w=900)
+    text(cv, "هیچ خریداری احساس نمی‌کند این کتاب برای اوست.", XR, 1238, "Bold", 37, WHITE, max_w=900)
+    footer(cv, 1)
+    return finish(cv, 0.45, seed=2)
+
+
+def slide3_post():
+    cv = bg_vertical((252, 253, 255), (238, 242, 248), (226, 231, 239))
+    glow(cv, 700, 380, 760, WHITE, 0.6)
+    q = [(-60, -20), (130, -20), (770, 905), (360, 905)]
+    b = Box.around(q, 80)
+    soft_shape(cv, b, poly_fn(q), (80, 150, 255), 0.25, 34)
+    m = b.mask(poly_fn(q))
+    X, Y = b.grid()
+    b.put(cv, mix((70, 145, 255), BLUE, smooth(Y / 905)), m * (0.55 + 0.4 * smooth(Y / 905)))
+    b2 = Box(340, 840, 800, 970)
+    soft_shape(cv, b2, ellipse_fn(565, 905, 200, 52), BLUE, 0.35, 16)
+    flat(cv, b2, b2.mask(ellipse_fn(565, 905, 190, 47)), BLUE, 0.95)
+    glow(cv, 565, 905, 240, (120, 180, 255), 0.25, ry=90)
+    logo(cv, dark_text=True)
+    tag(cv, TAG, dark=True)
+    text(cv, "نیش", XR, 365, "Black", 160, BLUE)
+    text(cv, "یعنی چه؟", XR, 510, "Black", 136, NAVY, max_w=900)
+    lab = "نیش = یک گروه مشخص از خریداران"
+    lw = text_width(lab, F("Bold", 32)) / C.S + 56
+    lb = Box(XR - lw, 548, XR, 612)
+    flat(cv, lb, lb.mask(rrect_fn(XR - lw, 548, XR, 612, 16)), NAVY, 1)
+    text(cv, lab, XR - 28, 591, "Bold", 32, WHITE)
+    greys = [(175, 830, 90), (420, 790, 70), (700, 795, 72), (880, 835, 94),
+             (295, 960, 128), (960, 965, 132), (95, 975, 138)]
+    items = [(x, y, h, False) for x, y, h in greys] + [(565, 910, 205, True)]
+    for x, y, h, hero in sorted(items, key=lambda c: c[1]):
+        if hero:
+            pawn(cv, x, y, h, GOLD, rim=(255, 240, 190), rim_s=0.35, shadow=0.55, shadow_col=(0, 30, 110), amb=0.42, spec=0.6)
+        else:
+            pawn(cv, x, y, h, (196, 202, 212), shadow=0.28, shadow_col=(40, 50, 70), amb=0.5, spec=0.25)
+    xr = card_p(cv, 1012, 1108, False)
+    text(cv, "نیش نیست", xr, 1047, "Medium", 25, SLATE)
+    sz = text(cv, "«کتاب آشپزی»", xr, 1092, "Bold", 38, (120, 128, 142))
+    w = text_width("«کتاب آشپزی»", F("Bold", sz)) / C.S
+    sb = Box(xr - w, 1072, xr, 1082)
+    flat(cv, sb, sb.mask(rrect_fn(xr - w, 1075, xr, 1079, 2)), SLATE, 0.9)
+    xr = card_p(cv, 1122, 1238, True)
+    text(cv, "نیش است", xr, 1162, "Bold", 27, (22, 163, 74))
+    text(cv, "«کتاب آشپزی افغانی برای مادران کارمند»", xr, 1214, "Black", 36, NAVY, max_w=xr - M - 36)
+    footer(cv, 2, dark=True)
+    return finish(cv, 0.18, grain=2.2, seed=3)
+
+
+def slide4_post():
+    cv = bg_vertical(BLUE, (6, 62, 170), NAVY)
+    glow(cv, 900, 250, 600, (90, 170, 255), 0.35)
+    ghost(cv, "NICHE", 560, 1000, 230, opacity=0.05)
+    logo(cv)
+    tag(cv, TAG)
+    text(cv, "مشتری", XR, 345, "Black", 136, WHITE, shadow=0.3)
+    text(cv, "مشخص‌تر —", XR, 485, "Black", 136, WHITE, shadow=0.3, max_w=900)
+    runs(cv, [("رقابت کمتر،", WHITE), ("فروش آسان‌تر.", GOLD)], XR, 570, "Bold", 48)
+    outer = bezier((-160, 1410), (90, 1080), (360, 800), (705, 705))
+    inner = bezier((250, 1410), (290, 1110), (440, 870), (720, 722))
+    mid = [((o[0] * 0.45 + i[0] * 0.55), (o[1] * 0.45 + i[1] * 0.55)) for o, i in zip(outer, inner)]
+    shape = outer + inner[::-1]
+    b = Box.around(shape + [(0, 1350)], 80)
+    soft_shape(cv, b, poly_fn([(x + 34, y + 34) for x, y in shape]), (0, 8, 30), 0.45, 34)
+    m = b.mask(poly_fn(shape))
+    rgb = np.broadcast_to(col((250, 252, 255)), (b.h, b.w, 3)).copy()
+    band = blur_arr(b.mask(poly_fn(mid + inner[::-1]), 2), 30)
+    rgb = rgb * (1 - band[..., None] * 0.22) + col((40, 110, 230)) * band[..., None] * 0.10
+    b.put(cv, rgb, m)
+    flat(cv, b, b.mask(lambda d, T, k: d.line([T(*p) for p in outer], fill=255, width=max(1, int(4.5 * k)))), GOLD, 0.95)
+    plane(cv, 712, 712, 195, -27)
+    text(cv, "در کورس ما، روش پیدا کردن", XR, 860, "Medium", 37, WHITE, opacity=0.92, max_w=400)
+    text(cv, "نیش را با مثال واقعی", XR, 915, "Medium", 37, WHITE, opacity=0.92, max_w=400)
+    text(cv, "نشان می‌دهم.", XR, 970, "Bold", 37, WHITE, max_w=400)
+    x0, x1, y0, y1 = 600, XR, 1040, 1144
+    glow(cv, (x0 + x1) / 2, y1, 290, GOLD, 0.25, ry=95)
+    bb = Box(x0 - 40, y0 - 40, x1 + 40, y1 + 60)
+    soft_shape(cv, bb, rrect_fn(x0, y0 + 14, x1, y1 + 14, 52), (0, 0, 0), 0.4, 18)
+    mm = bb.mask(rrect_fn(x0, y0, x1, y1, 52))
+    X, Y = bb.grid()
+    bb.put(cv, mix((255, 214, 90), (226, 156, 0), smooth((Y - y0) / (y1 - y0))), mm)
+    flat(cv, bb, blur_arr(bb.mask(rrect_fn(x0 + 10, y0 + 6, x1 - 10, y0 + 36, 26)), 6), WHITE, 0.25)
+    text(cv, "لینک در بایو", (x0 + x1) / 2, y0 + 70, "Black", 48, NAVY, anchor="ms")
+    cursor(cv, x1 - 62, y1 - 36, 58)
+    footer(cv, 3, hint=False)
+    return finish(cv, 0.38, seed=4)
+
+
+POST_SLIDES = [slide1_post, slide2_post, slide3_post, slide4_post]
+
+
+# ----------------------------------------------------------------------------
 # storyboard sheet
 # ----------------------------------------------------------------------------
 BOARD = [
@@ -970,11 +1160,11 @@ def storyboard(outdir, scale=0.5):
     return path
 
 
-def final(outdir, scale=2.0):
-    set_scale(scale)
+def final(outdir, scale=2.0, post=False):
+    set_scale(scale, 1350 if post else BH)
     os.makedirs(outdir, exist_ok=True)
     paths = []
-    for i, fn in enumerate(SLIDES, 1):
+    for i, fn in enumerate(POST_SLIDES if post else SLIDES, 1):
         p = os.path.join(outdir, f"slide_{i:02d}.png")
         fn().save(p)
         paths.append(p)
@@ -986,6 +1176,9 @@ if __name__ == "__main__":
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "out")
     if mode == "final":
         for p in final(out):
+            print(p)
+    elif mode == "post":
+        for p in final(out, post=True):
             print(p)
     else:
         print(storyboard(out))
