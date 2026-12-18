@@ -1,0 +1,15 @@
+{
+ "id": "CONTENT-20261218-0002",
+ "version": "v1",
+ "title": "His Cat Stared at the Same Corner Every Night",
+ "type": "third-person creepy fiction with twist (Zack grammar)",
+ "voice": "am_fenrir",
+ "speed": 0.88,
+ "trim_silence": true,
+ "whisper_model": "small.en",
+ "lufs": -14,
+ "duration_s": 33.0,
+ "hook_text": "",
+ "shots": [],
+ "sfx": []
+}

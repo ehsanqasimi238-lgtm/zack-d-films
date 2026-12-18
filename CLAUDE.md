@@ -9,7 +9,8 @@ installed skill).
 - Talk to the user in **Persian (Farsi)**, simply and step by step; they are not technical.
 - The user gives the **title/topic**. Length **30–35 s**, never under 30 s.
 - **No camera shake**, no whips, no crash-zoom snaps — smooth moves only.
-- **No sound effects and no music** — narration only; the user adds SFX. Deliver
+- **No music, no SFX except a soft whoosh on zoom-in/zoom-out moves** (2026-12-18). Topic must
+  score 8–9/10 after 10–15 scoring rounds; storyboard is sent before any Blender build. Deliver
   `narration.wav`, `captions.srt`, `sfx_cues.txt` with the MP4 (`scripts/deliver_extras.py`).
 - **Realistic characters**: MakeHuman (MPFB) CC0 humans from the kit release; animals built
   with real fur (`projects/CONTENT-20261218-0001/realcat.py`). Original designs only.

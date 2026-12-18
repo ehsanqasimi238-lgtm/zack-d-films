@@ -34,9 +34,11 @@ these win.
 2. **No camera shake, no handheld jitter, no whip pans, no crash-zoom snaps.**
    Smooth, slow push-ins / dollies / orbits only. `povkit.cam_shot` enforces
    this unless `K.G["handheld"] = True` (never set it unless the user asks).
-3. **No sound effects at all.** Narration only; the user adds SFX and music
-   themselves. Every `project.json` gets `"sfx": []` (the produce workflow
-   then skips `sfx_synth.py`).
+3. **No sound effects except a soft whoosh on zoom-in / zoom-out moves**
+   (updated 2026-12-18). No music, no hits, thuds, creaks or stingers; the
+   user adds the rest. `project.json` `"sfx"` may contain ONLY `"whoosh"`
+   entries, each placed on a shot that starts with a smooth push-in or
+   pull-out (0.4–0.6 s, level ≤ 0.3, ducked under the voice).
 4. **Realistic characters, not shapes.** People = MPFB/MakeHuman CC0
    characters from the kit release (`K.char(id, tag)`, rigged; posed with
    `K.aim/turn/pose_key`), cleaned of printed logos. Animals = built in
