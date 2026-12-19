@@ -30,6 +30,20 @@ if only:  # partial re-render: keep chunk boundaries identical, render only the 
     include = [c for c in include if c["idx"] in only]
     if not include:
         sys.exit("only_chunks matched no chunk")
+    split = max(1, int(os.environ.get("SPLIT") or 1))
+    if split > 1:  # heavy scenes: cut each re-rendered chunk into sub-jobs chunk_NNNN_a/b/c (sorted order = time order)
+        sub = []
+        for c in include:
+            n = c["end"] - c["start"] + 1
+            step = math.ceil(n / split)
+            for k in range(split):
+                s0 = c["start"] + k * step
+                if s0 > c["end"]:
+                    break
+                sub.append({"idx": c["idx"], "sub": "_" + "abcdefgh"[k], "start": s0, "end": min(s0 + step - 1, c["end"])})
+        include = sub
+for c in include:
+    c.setdefault("sub", "")
 
 with open(os.environ["GITHUB_OUTPUT"], "a") as f:
     f.write(f"matrix={json.dumps({'include': include})}\nfps={fps}\nframes={frames}\n")

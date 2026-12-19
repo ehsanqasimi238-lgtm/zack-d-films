@@ -22,6 +22,10 @@ on:
         type: choice
         options: [all, voice]
         default: all
+      split:
+        description: "Optional: split each only_chunks chunk into N sub-jobs (heavy scenes)"
+        required: false
+        default: "1"
       only_chunks:
         description: "Optional: re-render only these chunk indexes (comma list, e.g. 1,2,3); empty = all"
         required: false
@@ -48,6 +52,7 @@ jobs:
           PROJECT: ${{ inputs.project }}
           PROFILE: ${{ inputs.profile }}
           ONLY_CHUNKS: ${{ inputs.only_chunks }}
+          SPLIT: ${{ inputs.split }}
         run: python3 scripts/plan_chunks.py "$PROJECT" "$PROFILE"
 
   voice:
@@ -155,10 +160,10 @@ jobs:
           ffmpeg -y -v error -framerate "$FPS" -start_number ${{ matrix.start }} -i "$RUNNER_TEMP/frames/f_%04d.png" \
             -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" \
             -c:v libx264 -preset veryfast -crf 8 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
-            "chunks/chunk_$(printf '%04d' "$IDX").mp4"
+            "chunks/chunk_$(printf '%04d' "$IDX")${{ matrix.sub }}.mp4"
       - uses: actions/upload-artifact@v4
         with:
-          name: chunk-${{ matrix.idx }}
+          name: chunk-${{ matrix.idx }}${{ matrix.sub }}
           path: chunks/
           retention-days: 7
 
